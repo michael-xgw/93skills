@@ -1,0 +1,13 @@
+# 团队共享凭证与本地同步状态，禁止入库
+config/credentials.env
+config/.update_state.json
+
+# Python 缓存与编排中间产物
+__pycache__/
+*.py[cod]
+scripts/ingest_*/
+ingest_*/
+
+# 系统文件
+.DS_Store
+Thumbs.db

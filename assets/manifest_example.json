@@ -1,0 +1,39 @@
+{
+  "folder": "D:\\03之文\\93\\93号院场馆环境\\t1",
+  "count": 2,
+  "photos": [
+    {
+      "file": "05.jpg",
+      "ext": "jpg",
+      "size": 3566923,
+      "kind": "image",
+      "absolute_path": "D:\\03之文\\93\\93号院场馆环境\\t1\\05.jpg",
+      "caption": "木质格架陈列多组彩绘兔儿爷、马赛克圆盘与红框小幅作品，架上还摆放玻璃罩内的毛猴工艺品，无人。",
+      "keywords": "兔儿爷,毛猴,马赛克,非遗,展陈",
+      "labels": [
+        { "name": "兔儿爷", "confidence": 0.98, "topicality": 0.96 },
+        { "name": "毛猴", "confidence": 0.9, "topicality": 0.85 },
+        { "name": "马赛克", "confidence": 0.9, "topicality": 0.84 },
+        { "name": "非遗", "confidence": 0.88, "topicality": 0.82 },
+        { "name": "展陈", "confidence": 0.86, "topicality": 0.8 }
+      ]
+    },
+    {
+      "file": "gallery_1752720290789.jpg",
+      "ext": "jpg",
+      "size": 1175678,
+      "kind": "image",
+      "absolute_path": "D:\\03之文\\93\\93号院场馆环境\\t1\\gallery_1752720290789.jpg",
+      "caption": "十余名成人与儿童围坐长桌进行彩绘手作体验，两名外籍成人参与其中，老师在旁指导，墙面屏幕播放活动画面。",
+      "keywords": "体验,手作,亲子,外国人,多人,非遗",
+      "labels": [
+        { "name": "多人", "confidence": 0.98, "topicality": 0.96 },
+        { "name": "亲子", "confidence": 0.93, "topicality": 0.91 },
+        { "name": "外国人", "confidence": 0.93, "topicality": 0.9 },
+        { "name": "体验", "confidence": 0.94, "topicality": 0.92 },
+        { "name": "手作", "confidence": 0.95, "topicality": 0.93 },
+        { "name": "授课", "confidence": 0.8, "topicality": 0.78 }
+      ]
+    }
+  ]
+}

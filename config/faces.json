@@ -1,0 +1,7 @@
+{
+  "_说明": "多头像识别库。每个 key 是命中后写入 keywords 的专名；url 为清晰正脸图公网地址；desc 用于粗筛（性别/年龄段/发型/眼镜/衣着特征）。新增人物直接照格式加一条。",
+  "Richard": {
+    "url": "https://myzwen-oss.oss-cn-zhangjiakou.aliyuncs.com/assets/faces/faces_richard.png",
+    "desc": "中年男性，戴眼镜，偏分黑发，常穿灰色西装"
+  }
+}

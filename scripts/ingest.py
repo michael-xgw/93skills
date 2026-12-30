@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""图库一键入库编排：验纯 → OSS → 索引 → 标注 → 固定词 → 写回 → 校验。
+
+四处 --target 由本脚本统一推导，避免手工串联时漏传导致 OSS URL 拼错。
+默认视觉标注；仅 --no-vision 跳过。仅标准库，凭证/密钥由各子脚本读取，不打印。
+
+示例：
+  python scripts/ingest.py "D:\\活动照片\\拓印" --dest "/学校/十八中/261112" --keywords "十八中,拓印,学校" --labels "十八中,拓印,学校"
+  python scripts/ingest.py "D:\\研学" --dest "/研学" --no-vision --keywords "研学,琉璃厂"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+
+
+def resolve_dest(dest: str, local_name: str) -> tuple[str, str]:
+    """返回 (target, leaf)；target 为空表示根目录单级。"""
+    parts = [p for p in dest.strip("/").split("/") if p]
+    if not parts:
+        return "", local_name
+    return "/".join(parts[:-1]), parts[-1]
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("folder", help="本地图片/视频文件夹")
+    p.add_argument("--dest", default="", help="PhotoPrism 目标路径，如 /学校/十八中/261112；省略则用本地文件夹名")
+    p.add_argument("--keywords", default="", help="固定关键词，逗号分隔")
+    p.add_argument("--labels", default="", help="固定标签，逗号分隔")
+    p.add_argument("--no-vision", action="store_true", help="跳过视觉标注（默认执行）")
+    p.add_argument("--face-match", action="store_true", help="追加人脸比对（需 config/faces.json）")
+    p.add_argument("--rules", default="", help="传给 batch_vision.py 的规则文件")
+    p.add_argument("--vision-limit", type=int, default=0, help="只标注前 N 条")
+    p.add_argument("--workers-write", type=int, default=2, help="写回并发，默认 2（避免限流）")
+    p.add_argument("--verify", choices=["full", "sample", "none"], default="full")
+    p.add_argument("--workdir", default="", help="中间文件目录，默认 <cwd>/ingest_<目标叶子目录>")
+    p.add_argument("--dry-run", action="store_true", help="只打印步骤命令，不执行")
+    p.add_argument("-h", "--help", action="store_true")
+    a = p.parse_args()
+    if a.help:
+        print(__doc__)
+        return
+
+    src = Path(a.folder).expanduser().resolve()
+    if not src.is_dir():
+        raise SystemExit(f"不是文件夹: {src}")
+
+    if "\\" in a.dest or ":/" in a.dest or ":\\" in a.dest:
+        raise SystemExit(
+            "--dest 被识别为本地绝对路径（Git Bash 会把开头的 / 转成盘符路径）。"
+            "请改用相对写法，例如 --dest 学校/十八中/261112 或 --dest 研学"
+        )
+    target, leaf = resolve_dest(a.dest, src.name)
+    workdir = Path(a.workdir).expanduser().resolve() if a.workdir else Path.cwd() / f"ingest_{leaf}"
+    workdir.mkdir(parents=True, exist_ok=True)
+    manifest = workdir / "manifest.json"
+    oss_report = workdir / "oss_upload.json"
+
+    steps: list[tuple[str, list[str]]] = []
+    if leaf != src.name:
+        print(f"目标叶子目录: {leaf}（直接用 --leaf-name 指定，原文件不动，无需 staging 复制）")
+
+    def cmd(script: str, *args: str) -> list[str]:
+        return [sys.executable, str(SCRIPTS / script), *args]
+
+    tgt = ("--target", target) if target else ()
+    leaf_arg = ("--leaf-name", leaf)
+    steps.append(("验纯", cmd("check_images.py", str(src), *leaf_arg, "--out", str(manifest))))
+    steps.append(("上传 OSS", cmd("upload_to_oss.py", str(src), *tgt, *leaf_arg, "--out", str(oss_report))))
+    steps.append(("索引", cmd("pp_write_manifest.py", "--manifest", str(manifest), *tgt, "--index-only")))
+
+    if not a.no_vision:
+        vargs = ["--manifest", str(manifest), *tgt]
+        if a.rules:
+            vargs += ["--rules", a.rules]
+        if a.vision_limit:
+            vargs += ["--limit", str(a.vision_limit)]
+        steps.append(("视觉标注", cmd("batch_vision.py", *vargs)))
+
+    if a.keywords or a.labels:
+        targs = ["--manifest", str(manifest)]
+        if a.keywords:
+            targs += ["--keywords", a.keywords]
+        if a.labels:
+            targs += ["--labels", a.labels]
+        steps.append(("追加固定词", cmd("add_tags.py", *targs)))
+
+    if a.face_match:
+        steps.append(("人脸比对", cmd("face_match.py", "--manifest", str(manifest), *tgt)))
+
+    steps.append((
+        "写回 PhotoPrism",
+        cmd("pp_write_manifest.py", "--manifest", str(manifest), *tgt,
+            "--write", "--workers", str(a.workers_write), "--verify", a.verify),
+    ))
+
+    if a.dry_run:
+        for name, argv in steps:
+            print(f"[dry-run] {name}: {' '.join(argv)}")
+        return
+
+    report = {"source": str(src), "dest": a.dest or leaf, "target": target, "leaf": leaf,
+              "manifest": str(manifest), "steps": []}
+    for name, argv in steps:
+        print(f"==> {name}")
+        res = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = (res.stdout or "").strip()
+        if out:
+            # 不转发 ossutil 命令行（含 OSS 路径），只转发结果摘要
+            for line in out.splitlines():
+                if not line.startswith("ossutil:"):
+                    print(line)
+        report["steps"].append({"step": name, "returncode": res.returncode})
+        if res.returncode != 0:
+            (workdir / "ingest_report.json").write_text(
+                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print((res.stderr or "").strip()[-2000:], file=sys.stderr)
+            raise SystemExit(f"失败于步骤「{name}」，退出码 {res.returncode}；manifest 已保留可续跑")
+
+    try:
+        m = json.loads(manifest.read_text(encoding="utf-8"))
+        report["count"] = m.get("count", 0)
+    except (OSError, ValueError):
+        pass
+    (workdir / "ingest_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"完成：{report.get('count', '?')} 条，标注={'否' if a.no_vision else '是'}，报告 {workdir / 'ingest_report.json'}")
+
+
+if __name__ == "__main__":
+    main()
