@@ -62,7 +62,8 @@ def is_protected(path: str) -> bool:
 
 
 def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    """统一换行符后取 hash，避免 Windows CRLF 与远端 LF 被误判为本地改动。"""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def read_state() -> dict:
