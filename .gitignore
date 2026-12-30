@@ -2,6 +2,13 @@
 config/credentials.env
 config/.update_state.json
 
+# 团队内部资料，不推送到公开仓库
+README_团队内部使用.txt
+config/faces.json
+references/daily_log.md
+references/knowledge_base.md
+references/photoprism_api.md
+
 # Python 缓存与编排中间产物
 __pycache__/
 *.py[cod]
