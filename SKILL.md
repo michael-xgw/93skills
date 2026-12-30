@@ -1,6 +1,6 @@
 ---
 name: 93skills
-version: 3.5.2
+version: 3.5.4
 description: 93号院团队内部技能包，覆盖知识库、图库、日常记录三条流程。常用调用：「入库」+链接或文档 → 知识库；「入库」+文件夹路径或图片 → 图库（默认视觉标注，除非明确说「不标注」，一键编排 ingest.py）；「记录」+工作/活动/事件描述 → 日常记录。知识库用 ima 连接器分类入库与检索；图库走验纯→OSS→PhotoPrism 索引→视觉标注→写回；日常记录写入腾讯文档「93日常记录」智能表格。
 agent_created: true
 ---
@@ -129,7 +129,7 @@ python scripts/ingest.py "<本地文件夹>" \
   |  |  |  |  
   | --- | --- | --- |
 - 常用可选参数：`--face-match`（人脸比对）、`--rules PATH`、`--vision-limit N`、`--workers-write 2`（默认 2，避免限流）、`--verify full|sample|none`、`--workdir PATH`、`--dry-run`（只打印步骤命令）。
-- 中间文件落在 `<cwd>/ingest_<目标叶子目录>/`（manifest、上传报告、ingest_report.json）；任一步失败即停并保留 manifest 供续跑。
+- 中间文件落在 `<cwd>/ingest_<目标叶子目录>/`（manifest、上传报告、ingest_report.json）；若从 `skills/` 目录内启动，自动改到活动工作区（`WORKBUDDY_WORKSPACE` 或 `~/WorkBuddy` 下最新工作区）以免污染技能包，`--workdir` 可显式指定；`--dry-run` 不创建目录。任一步失败即停并保留 manifest 供续跑。
 - 先 `--dry-run` 核对路径，再正式跑；大批量可先 `--vision-limit 3` 试标。
 
 ### 备选：分步执行（排错或需逐步核对时）
@@ -166,12 +166,20 @@ python scripts/pp_write_manifest.py --manifest "<工作区>/manifest.json" --tar
 ### 写入与验证要点（Step 5）
 
 - 先 `--dry-run` 核对 UID 映射与写入内容，再 `--write --workers 2 --verify full`；大批量可 `--verify sample`。
-- **写入并发坑**：`--workers 4` 偶发限流致 label 静默漏写；降 `--workers 2` 重跑即补上。
+- **Label 写入三条实测坑**（已存在高 Priority、并发静默丢弃、删除接口参数）见下方「Label 添加 / 删除」专节；`--workers 4` 偶发限流致 label 静默漏写，降 `--workers 2` 重跑即补上。
 - **验证一律用详情接口** `/api/v1/photos/<uid>`；列表接口不返回 `Details.Keywords` 与 `Labels`，会假阴性。含空格关键词会被拆分重排，按子串核验；英文专名小写化属正常规范化。
 - **自动堆叠**：同尺寸/同软件/同批上传图会被自动堆进一个记录；用 `POST /api/v1/photos/{photo_uid}/files/{file_uid}/unstack` 逐个拆非 primary 文件（`/batch/photos/unstack` 404）。视频与 `.mp4.jpg` 封面属正常堆叠，不要拆。unstack 后新记录文件名加 `.xxxxxxxx` 后缀，须按正则还原映射并补回固定词；OSS 文件与 hash 不变。
 - **关键词规范化**：`下划线 + 纯数字`（如 `泰国团_260823`）会被拆成 `泰国团`、纯数字段丢弃，加引号无效；需完整保留时去掉下划线（`泰国团260823`），按客户确认写法统一覆盖全批。
 - **索引接口偶发 500**：后台索引可能仍在进行，先轮询 `path:<完整路径>` 到预期数量，不要盲目重触发。
 - 目录改名/删除后恢复、跨目录 hash 去重合并等非常规流程见 `references/ingest_playbook.md`；API 字段与删除接口见 `references/photoprism_api.md`。
+
+### Label 添加 / 删除（实测三条坑）
+
+添加接口为 `POST /api/v1/photos/{uid}/label`，body `{"Name":"周边","Priority":90,"Uncertainty":0}`；`Priority = round(topicality*100)`、`Uncertainty = round((1-confidence)*100)`（用户指定固定标签默认 `confidence=1.0`、`topicality=0.9`，即 `Priority=90`）。写入前先读 `GET /api/v1/photos/{uid}` 的 `Labels` 去重，仅添加尚不存在的标签。
+
+1. **已存在高 Priority 标签静默不生效**：标签名已由其他批次创建且已有较高 Priority（如 90）时，用相同/更高 Priority 再 `POST .../label` 会返回 200 但 `Labels` 不变。补加时改用**较低 Priority（如 50）**才会生效；补完必须回读详情确认，不要凭接口 200 判断成功。
+2. **并发写标签被静默丢弃**：并发 `POST .../label`（`--workers 4` 或线程池）会被 PhotoPrism 静默丢弃。写标签一律**串行逐条**添加，每条随后回读 `GET /api/v1/photos/{uid}` 验证；若 `verify=full` 报 `labels=False`，按串行方式补加（不要仅靠重跑并发写回）。
+3. **删除接口的参数区分**：移除照片上的单个标签用 `DELETE /api/v1/photos/{uid}/label/{id}`，其中 `{id}` 是**数字 LabelID**（如 `81`），不是 LabelUID（如 `ltpnqw0613ny4mmj`）；删除整个标签用 `POST /api/v1/batch/labels/delete {"labels":[LabelUID]}`（`DELETE /api/v1/labels/{uid}` 返回 404）。标签/照片删除均须遵守 Overview 的确认与二次确认规则。
 
 ## 日常记录流程
 

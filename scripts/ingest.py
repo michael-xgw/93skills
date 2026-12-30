@@ -14,11 +14,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
+
+
+def resolve_workdir(workdir_opt: str, leaf: str) -> Path:
+    """中间产物目录：默认 <cwd>/ingest_<leaf>；cwd 在技能包内时改到活动工作区，避免污染技能包。"""
+    if workdir_opt:
+        return Path(workdir_opt).expanduser().resolve()
+    cwd = Path.cwd().resolve()
+    if not (".workbuddy" in cwd.parts and "skills" in cwd.parts):
+        return cwd / f"ingest_{leaf}"
+    wb = Path(os.environ.get("WORKBUDDY_WORKSPACE") or (Path.home() / "WorkBuddy"))
+    if wb.is_dir():
+        candidates = [p for p in wb.iterdir() if p.is_dir() and (p / ".workbuddy").is_dir()]
+        base = max(candidates, key=lambda p: p.stat().st_mtime) if candidates else wb
+    else:
+        base = Path(tempfile.gettempdir())
+    return base / f"ingest_{leaf}"
 
 
 def resolve_dest(dest: str, local_name: str) -> tuple[str, str]:
@@ -41,7 +59,7 @@ def main() -> None:
     p.add_argument("--vision-limit", type=int, default=0, help="只标注前 N 条")
     p.add_argument("--workers-write", type=int, default=2, help="写回并发，默认 2（避免限流）")
     p.add_argument("--verify", choices=["full", "sample", "none"], default="full")
-    p.add_argument("--workdir", default="", help="中间文件目录，默认 <cwd>/ingest_<目标叶子目录>")
+    p.add_argument("--workdir", default="", help="中间文件目录，默认 <cwd>/ingest_<目标叶子目录>；cwd 在技能包内时自动改用活动工作区")
     p.add_argument("--dry-run", action="store_true", help="只打印步骤命令，不执行")
     p.add_argument("-h", "--help", action="store_true")
     a = p.parse_args()
@@ -59,8 +77,10 @@ def main() -> None:
             "请改用相对写法，例如 --dest 学校/十八中/261112 或 --dest 研学"
         )
     target, leaf = resolve_dest(a.dest, src.name)
-    workdir = Path(a.workdir).expanduser().resolve() if a.workdir else Path.cwd() / f"ingest_{leaf}"
-    workdir.mkdir(parents=True, exist_ok=True)
+    workdir = resolve_workdir(a.workdir, leaf)
+    if not a.dry_run:
+        workdir.mkdir(parents=True, exist_ok=True)
+    print(f"中间文件目录: {workdir}")
     manifest = workdir / "manifest.json"
     oss_report = workdir / "oss_upload.json"
 
