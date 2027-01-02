@@ -55,6 +55,7 @@ def main() -> None:
     p.add_argument("--leaf-name", default="", help="OSS 叶子目录名；不填则用本地文件夹名（免去 staging 复制）")
     p.add_argument("--folder-name", default="", help="兼容旧用法，等同 --target")
     p.add_argument("--out", default="")
+    p.add_argument("--manifest", default="", help="按 manifest.photos 的 absolute_path 逐文件上传（混合源目录与生成图时跳过 PDF 等非媒体文件）")
     p.add_argument("--parallel", type=int, default=10, help="ossutil 单文件并发数，默认 10（ossutil 2.x 支持）")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("-h", "--help", action="store_true")
@@ -76,10 +77,8 @@ def main() -> None:
     leaf = (a.leaf_name or local_name).strip("/")
     base = f"oss://{a.bucket}/{a.prefix.strip('/')}"
     destination = f"{base}/{target}/{leaf}/" if target else f"{base}/{leaf}/"
-    cmd = [
-        "ossutil", "cp", "-r",
-        str(folder) + os.sep,
-        destination,
+    base_cmd = [
+        "ossutil", "cp",
         "-e", a.endpoint,
         "--region", a.region,
         "--parallel", str(a.parallel),
@@ -87,8 +86,56 @@ def main() -> None:
     access_key_id = credential("OSS_ACCESS_KEY_ID")
     access_key_secret = credential("OSS_ACCESS_KEY_SECRET")
     if access_key_id and access_key_secret:
-        cmd += ["-i", access_key_id, "-k", access_key_secret]
+        base_cmd += ["-i", access_key_id, "-k", access_key_secret]
 
+    payload = {
+        "folder": str(folder),
+        "target": target,
+        "folder_name": leaf,
+        "local_folder": local_name,
+        "leaf_name": leaf,
+        "index_path": f"{target}/{leaf}" if target else leaf,
+        "destination": destination,
+        "endpoint": a.endpoint,
+        "region": a.region,
+    }
+
+    if a.manifest:
+        m = json.loads(Path(a.manifest).expanduser().resolve().read_text(encoding="utf-8"))
+        items = m.get("photos", [])
+        shown = base_cmd.copy()
+        if access_key_id and "-i" in shown:
+            shown[shown.index("-i") + 1] = "***"
+        if access_key_secret and "-k" in shown:
+            shown[shown.index("-k") + 1] = "***"
+        print("ossutil(manifest):", " ".join(shown))
+        if a.dry_run:
+            print(f"[dry-run] 未执行上传，共 {len(items)} 个文件")
+            return
+        failed = []
+        for item in items:
+            local = Path(item.get("absolute_path") or (folder / item["file"]))
+            if not local.is_file():
+                raise SystemExit(f"manifest 指向的本地文件不存在: {local}")
+            res = subprocess.run(base_cmd + [str(local), destination + item["file"]],
+                                 capture_output=True, text=True)
+            if res.returncode != 0:
+                failed.append((item["file"], res.stderr[-500:]))
+        payload.update({"from_manifest": True, "count": len(items),
+                        "returncode": 1 if failed else 0, "failed": failed})
+        if a.out:
+            out = Path(a.out).expanduser().resolve()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"upload report {out}")
+        if failed:
+            for name, err in failed[:10]:
+                print(f"FAIL {name}: {err}", file=sys.stderr)
+            raise SystemExit(f"ossutil 上传失败 {len(failed)}/{len(items)}")
+        print(f"Success: 上传 {len(items)} 个文件至 {destination}")
+        return
+
+    cmd = ["ossutil", "cp", "-r", str(folder) + os.sep, destination] + base_cmd[2:]
     shown = cmd.copy()
     if access_key_id and "-i" in shown:
         shown[shown.index("-i") + 1] = "***"
@@ -103,20 +150,11 @@ def main() -> None:
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
 
-    payload = {
-        "folder": str(folder),
-        "target": target,
-        "folder_name": leaf,
-        "local_folder": local_name,
-        "leaf_name": leaf,
-        "index_path": f"{target}/{leaf}" if target else leaf,
-        "destination": destination,
-        "endpoint": a.endpoint,
-        "region": a.region,
+    payload.update({
         "returncode": result.returncode,
         "stdout": result.stdout[-2000:],
         "stderr": result.stderr[-2000:],
-    }
+    })
     if a.out:
         out = Path(a.out).expanduser().resolve()
         out.parent.mkdir(parents=True, exist_ok=True)

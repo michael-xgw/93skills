@@ -54,6 +54,10 @@ def main() -> None:
     p.add_argument("--keywords", default="", help="固定关键词，逗号分隔")
     p.add_argument("--labels", default="", help="固定标签，逗号分隔")
     p.add_argument("--no-vision", action="store_true", help="跳过视觉标注（默认执行）")
+    p.add_argument("--convert", action="store_true", help="图片非 png/jpg/jpeg 时自动转 JPG 并覆盖原文件（先备份）")
+    p.add_argument("--no-convert", action="store_true", help="图片非 png/jpg/jpeg 时直接停止，不提示")
+    p.add_argument("--no-pdf", action="store_true", help="遇到 PDF 直接停止（默认仅首页转 JPG，原文件不动）")
+    p.add_argument("--no-word", action="store_true", help="遇到 Word 直接停止（默认另存为 PDF 原件入库，不标注）")
     p.add_argument("--face-match", action="store_true", help="追加人脸比对（需 config/faces.json）")
     p.add_argument("--rules", default="", help="传给 batch_vision.py 的规则文件")
     p.add_argument("--vision-limit", type=int, default=0, help="只标注前 N 条")
@@ -93,8 +97,18 @@ def main() -> None:
 
     tgt = ("--target", target) if target else ()
     leaf_arg = ("--leaf-name", leaf)
-    steps.append(("验纯", cmd("check_images.py", str(src), *leaf_arg, "--out", str(manifest))))
-    steps.append(("上传 OSS", cmd("upload_to_oss.py", str(src), *tgt, *leaf_arg, "--out", str(oss_report))))
+    check_args = ["check_images.py", str(src), *leaf_arg, "--out", str(manifest)]
+    if a.convert:
+        check_args.append("--convert")
+    elif a.no_convert:
+        check_args.append("--no-convert")
+    if a.no_pdf:
+        check_args.append("--no-pdf")
+    if a.no_word:
+        check_args.append("--no-word")
+    steps.append(("验纯", cmd(*check_args)))
+    steps.append(("上传 OSS", cmd("upload_to_oss.py", str(src), *tgt, *leaf_arg,
+                                 "--manifest", str(manifest), "--out", str(oss_report))))
     steps.append(("索引", cmd("pp_write_manifest.py", "--manifest", str(manifest), *tgt, "--index-only")))
 
     if not a.no_vision:
@@ -131,8 +145,16 @@ def main() -> None:
               "manifest": str(manifest), "steps": []}
     for name, argv in steps:
         print(f"==> {name}")
-        res = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        out = (res.stdout or "").strip()
+        # 验纯步骤在未指定 --convert/--no-convert 时可能需要交互确认，不捕获输出/输入
+        interactive_check = name == "验纯" and not (a.convert or a.no_convert)
+        res = subprocess.run(
+            argv,
+            capture_output=not interactive_check,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        out = (res.stdout or "").strip() if not interactive_check else ""
         if out:
             # 不转发 ossutil 命令行（含 OSS 路径），只转发结果摘要
             for line in out.splitlines():
@@ -152,7 +174,14 @@ def main() -> None:
         pass
     (workdir / "ingest_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"完成：{report.get('count', '?')} 条，标注={'否' if a.no_vision else '是'}，报告 {workdir / 'ingest_report.json'}")
+    docs = 0
+    try:
+        docs = sum(1 for x in json.loads(manifest.read_text(encoding="utf-8")).get("photos", [])
+                   if x.get("skip_vision"))
+    except (OSError, ValueError):
+        pass
+    note = f"（其中 Word 转 PDF {docs} 条不标注）" if docs else ""
+    print(f"完成：{report.get('count', '?')} 条，标注={'否' if a.no_vision else '是'}{note}，报告 {workdir / 'ingest_report.json'}")
 
 
 if __name__ == "__main__":

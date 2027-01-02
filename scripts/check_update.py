@@ -9,7 +9,7 @@ curl 默认校验证书，不关闭 SSL 验证。
 - 每天最多实际请求一次 GitHub API（状态记在 config/.update_state.json）。
 - 保护性合并：远端新增文件写入；本地未改动的已同步文件可更新；
   本地已修改的文件跳过并提示冲突；本地独有文件不删除。
-- 永不覆盖/删除 config/credentials.env 及任何凭证/状态文件。
+- 永不覆盖/删除 config/credentials.env、config/up.env 及任何凭证/状态文件。
 - 网络异常或 API 限流时静默跳过，不阻塞主流程。
 
 用法：
@@ -43,12 +43,13 @@ HEADERS = {
 # 永不覆盖、删除或同步的本地/远端路径
 PROTECTED_PREFIXES = (
     "config/credentials.env",
+    "config/up.env",
     "config/.update_state.json",
     "scripts/__pycache__/",
     "__pycache__/",
     ".git/",
 )
-PROTECTED_EXACT = {"config/credentials.env", "config/.update_state.json"}
+PROTECTED_EXACT = {"config/credentials.env", "config/up.env", "config/.update_state.json"}
 
 
 def is_protected(path: str) -> bool:

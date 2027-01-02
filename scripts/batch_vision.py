@@ -67,14 +67,14 @@ def parse_rules(path: Path) -> dict:
 
 def extract_vocab(labels_prompt: str) -> set:
     vocab = set()
-    match = re.search(r"name 只能从以下受控词表选择：(.+?)专名白名单", labels_prompt, re.S)
+    match = re.search(r"name 只能从以下受控词表选择.*?：(.*?)专名白名单", labels_prompt, re.S)
     if match:
         for line in match.group(1).splitlines():
             if "：" in line:
                 line = line.split("：", 1)[1]
             vocab.update(w.strip() for w in re.split(r"[、,，]", line.strip()) if w.strip())
-    match = re.search(r"专名白名单（清晰可读时必须输出）：(.+?)命中规则", labels_prompt, re.S)
-    if match:
+    match = re.search(r"专名白名单[^\n]*\n(.+?)命中规则", labels_prompt, re.S)
+    if match and "无（" not in match.group(1):
         vocab.update(w.strip() for w in re.split(r"[、,，]", match.group(1).strip()) if w.strip())
     return vocab
 
@@ -201,7 +201,8 @@ def main() -> None:
     system = build_system(cap, lab)
 
     photos = data.get("photos") or []
-    pending = [x for x in photos if args.force or not x.get("caption") or not x.get("labels")]
+    pending = [x for x in photos
+               if not x.get("skip_vision") and (args.force or not x.get("caption") or not x.get("labels"))]
     if args.limit:
         pending = pending[:args.limit]
 

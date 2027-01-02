@@ -1,5 +1,6 @@
 # 团队共享凭证与本地同步状态，禁止入库
 config/credentials.env
+config/up.env
 config/.update_state.json
 
 # 团队内部资料，不推送到公开仓库

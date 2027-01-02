@@ -98,6 +98,15 @@ def write_one(item: dict, uid: str, verify: str) -> tuple[str, str]:
     if not photo_id:
         return "", f"照片 {uid} 缺少 ID"
 
+    skip_vision = bool(item.get("skip_vision"))
+    want_kws = keywords_list(item.get("keywords", ""))
+    if skip_vision:
+        # Word 转 PDF 原件：保留 PhotoPrism 自动提取的关键词，仅追加固定词，Caption 留空
+        existing_kws = keywords_list((detail.get("Details") or {}).get("Keywords") or "")
+        for k in existing_kws:
+            if k not in want_kws:
+                want_kws.append(k)
+
     payload = {
         "Title": detail.get("Title") or "",
         "TitleSrc": "manual",
@@ -105,7 +114,7 @@ def write_one(item: dict, uid: str, verify: str) -> tuple[str, str]:
         "CaptionSrc": "manual",
         "Details": {
             "PhotoID": photo_id,
-            "Keywords": item.get("keywords", ""),
+            "Keywords": ", ".join(want_kws),
             "KeywordsSrc": "manual",
         },
     }
@@ -132,7 +141,9 @@ def write_one(item: dict, uid: str, verify: str) -> tuple[str, str]:
             vlabels = {(x.get("Label") or {}).get("Name") for x in (v.get("Labels") or [])}
             expected = {x["name"] for x in item["labels"]}
             cap_ok = vcap == item["caption"]
-            kw_ok = set(keywords_list(vkw)) == set(keywords_list(item.get("keywords", "")))
+            want_set = set(keywords_list(item.get("keywords", "")))
+            got_set = set(keywords_list(vkw))
+            kw_ok = want_set.issubset(got_set) if skip_vision else want_set == got_set
             lab_ok = expected.issubset(vlabels)
 
     return (
@@ -171,7 +182,8 @@ def main() -> None:
         return
 
     photos = data.get("photos") or []
-    missing = [x for x in photos if not x.get("caption") or not x.get("labels")]
+    missing = [x for x in photos
+               if not x.get("skip_vision") and (not x.get("caption") or not x.get("labels"))]
     if missing:
         raise SystemExit(f"manifest 有 {len(missing)} 张图缺少 caption 或 labels，拒绝写入")
 
